@@ -1,0 +1,11 @@
+{
+  "name": "altinok-tools",
+  "owner": "altinok",
+  "description": "Personal Claude Code plugin marketplace",
+  "plugins": [
+    {
+      "name": "codespace-tools",
+      "source": "./plugins/codespace-tools"
+    }
+  ]
+}
