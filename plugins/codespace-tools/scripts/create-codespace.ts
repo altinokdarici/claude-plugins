@@ -64,74 +64,126 @@ function saveProfile(name: string, profile: Profile): void {
   console.log(JSON.stringify({ saved: true, name, profile }, null, 2));
 }
 
-function detect(): void {
-  const detected: Record<string, string | string[] | null> = {};
+interface Machine {
+  name: string;
+  displayName: string;
+  cpus: number;
+  memoryGb: number;
+  storageGb: number;
+  prebuildAvailable: boolean;
+}
 
-  // Detect repo from git remote
-  const remoteUrl = exec("git remote get-url origin");
-  if (remoteUrl) {
-    // Handle SSH: git@github.com:owner/repo.git
-    // Handle HTTPS: https://github.com/owner/repo.git
-    const sshMatch = remoteUrl.match(/github\.com[:/](.+?\/.+?)(?:\.git)?$/);
-    if (sshMatch) {
-      detected.repo = sshMatch[1];
+interface DevContainer {
+  path: string;
+  name: string;
+}
+
+interface DetectResult {
+  repo: string | null;
+  branch: string | null;
+  availableMachines: Machine[];
+  devcontainers: DevContainer[];
+  frequentMachine: string | null;
+  suggestedDisplayPrefix: string | null;
+}
+
+function queryRepo(repo: string): { machines: Machine[]; devcontainers: DevContainer[] } {
+  const machines: Machine[] = [];
+  const devcontainers: DevContainer[] = [];
+
+  // Query available machine types from GitHub API
+  const machinesJson = exec(`gh api repos/${repo}/codespaces/machines`);
+  if (machinesJson) {
+    try {
+      const data = JSON.parse(machinesJson);
+      for (const m of data.machines || []) {
+        machines.push({
+          name: m.name,
+          displayName: m.display_name,
+          cpus: m.cpus,
+          memoryGb: Math.round(m.memory_in_bytes / (1024 ** 3)),
+          storageGb: Math.round(m.storage_in_bytes / (1024 ** 3)),
+          prebuildAvailable: m.prebuild_availability === "ready",
+        });
+      }
+    } catch { /* ignore parse errors */ }
+  }
+
+  // Query devcontainer configurations from GitHub API
+  const devcontainersJson = exec(`gh api repos/${repo}/codespaces/devcontainers`);
+  if (devcontainersJson) {
+    try {
+      const data = JSON.parse(devcontainersJson);
+      for (const d of data.devcontainers || []) {
+        devcontainers.push({
+          path: d.path,
+          name: d.display_name || d.name || d.path,
+        });
+      }
+    } catch { /* ignore parse errors */ }
+  }
+
+  return { machines, devcontainers };
+}
+
+function detect(repoOverride?: string): void {
+  const result: DetectResult = {
+    repo: null,
+    branch: null,
+    availableMachines: [],
+    devcontainers: [],
+    frequentMachine: null,
+    suggestedDisplayPrefix: null,
+  };
+
+  // Detect repo from git remote (or use override)
+  if (repoOverride) {
+    result.repo = repoOverride;
+  } else {
+    const remoteUrl = exec("git remote get-url origin");
+    if (remoteUrl) {
+      const match = remoteUrl.match(/github\.com[:/](.+?\/.+?)(?:\.git)?$/);
+      if (match) {
+        result.repo = match[1];
+      }
     }
   }
 
   // Detect current branch
   const branch = exec("git rev-parse --abbrev-ref HEAD");
   if (branch && branch !== "HEAD") {
-    detected.branch = branch;
+    result.branch = branch;
   }
 
-  // Detect devcontainer files
-  const devcontainerPaths: string[] = [];
-  const defaultDevcontainer = ".devcontainer/devcontainer.json";
-  if (existsSync(defaultDevcontainer)) {
-    devcontainerPaths.push(defaultDevcontainer);
-  }
-  // Check for multiple devcontainer configs
-  const devcontainerDir = ".devcontainer";
-  if (existsSync(devcontainerDir)) {
-    try {
-      const entries = execSync(`find .devcontainer -name "devcontainer.json" -maxdepth 3`, {
-        encoding: "utf-8",
-        stdio: ["pipe", "pipe", "pipe"],
-      }).trim().split("\n").filter(Boolean);
-      if (entries.length > 0) {
-        devcontainerPaths.length = 0;
-        devcontainerPaths.push(...entries);
-      }
-    } catch { /* ignore */ }
-  }
-  detected.devcontainerPaths = devcontainerPaths.length > 0 ? devcontainerPaths : null;
+  if (result.repo) {
+    // Query available machines and devcontainers from GitHub API
+    const { machines, devcontainers } = queryRepo(result.repo);
+    result.availableMachines = machines;
+    result.devcontainers = devcontainers;
 
-  // Detect most-used machine type from existing codespaces for this repo
-  if (detected.repo) {
-    const machines = exec(
-      `gh codespace list --repo ${detected.repo} --json machineName --jq '.[].machineName'`
+    // Detect most-used machine type from existing codespaces
+    const machineList = exec(
+      `gh codespace list --repo ${result.repo} --json machineName --jq '.[].machineName'`
     );
-    if (machines) {
+    if (machineList) {
       const counts: Record<string, number> = {};
-      for (const m of machines.split("\n").filter(Boolean)) {
+      for (const m of machineList.split("\n").filter(Boolean)) {
         counts[m] = (counts[m] || 0) + 1;
       }
       const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
       if (sorted.length > 0) {
-        detected.frequentMachine = sorted[0][0];
+        result.frequentMachine = sorted[0][0];
       }
     }
-  }
 
-  // Suggest display name prefix from repo name
-  if (detected.repo) {
-    const repoName = (detected.repo as string).split("/").pop();
+    // Suggest display name prefix from repo name
+    const repoName = result.repo.split("/").pop();
     if (repoName) {
-      detected.suggestedDisplayPrefix = repoName;
+      result.suggestedDisplayPrefix = repoName;
     }
   }
 
-  console.log(JSON.stringify(detected, null, 2));
+  console.log(JSON.stringify(result, null, 2));
 }
 
 function createCodespace(profileOrJson: string): void {
@@ -237,7 +289,7 @@ switch (command) {
   }
 
   case "detect":
-    detect();
+    detect(rest[0]); // optional repo override, e.g. "owner/repo"
     break;
 
   case "create":
@@ -246,6 +298,6 @@ switch (command) {
     break;
 
   default:
-    console.error("Commands: list, get <name>, save <name> '<json>', detect, create <name|json>");
+    console.error("Commands: list, get <name>, save <name> '<json>', detect [repo], create <name|json>");
     process.exit(1);
 }
