@@ -202,11 +202,21 @@ function createCodespace(profileOrJson: string): void {
     profile = found;
   }
 
+  // Validate required fields
+  if (!profile.repo) {
+    console.error("Error: profile is missing 'repo' field");
+    process.exit(1);
+  }
+  if (!profile.machine) {
+    console.error("Error: profile is missing 'machine' field. Run 'detect <repo>' to see available machines.");
+    process.exit(1);
+  }
+
   // Build gh codespace create command
   const args = [
     "gh", "codespace", "create",
     "--repo", profile.repo,
-    "--branch", profile.branch,
+    "--branch", profile.branch || "main",
     "--machine", profile.machine,
   ];
 

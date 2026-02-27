@@ -7,6 +7,10 @@ description: Create a GitHub Codespace using saved configuration profiles
 
 Create a GitHub Codespace using saved configuration profiles. Profiles are remembered across sessions so you can quickly spin up codespaces for repos you use frequently.
 
+## IMPORTANT
+
+**NEVER run `gh codespace create` directly.** The `gh` CLI prompts interactively for machine selection in non-interactive terminals, which will fail. Always use the helper script below — it passes all required flags explicitly.
+
 The helper script is at: `~/Repo/altinok/claude-plugins/plugins/codespace-tools/scripts/create-codespace.ts`
 Run it with: `npx tsx <script> <command> [args]`
 
