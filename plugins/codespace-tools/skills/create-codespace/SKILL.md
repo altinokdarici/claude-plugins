@@ -1,3 +1,8 @@
+---
+name: create-codespace
+description: Create a GitHub Codespace using saved configuration profiles
+---
+
 # Create Codespace
 
 Create a GitHub Codespace using saved configuration profiles. Profiles are remembered across sessions so you can quickly spin up codespaces for repos you use frequently.
@@ -26,7 +31,7 @@ The profiles file has this structure:
 
 ### Step 2: Check if a profile name was provided
 
-The user may invoke this command with a profile name as an argument (e.g., `/codespace-tools:create-codespace odsp`).
+The user may invoke this command with a profile name as an argument (e.g., `/codespace-tools:create-codespace myproject`).
 
 **If a profile name was provided AND it exists in the saved profiles:**
 - Display the saved configuration to the user
