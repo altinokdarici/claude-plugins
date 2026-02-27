@@ -70,7 +70,7 @@ Build the profile from detected values + user input. The goal is to **minimize q
 **Specifically:**
 - **repo**: Use `detected.repo`. If null (not in a git repo), ask the user. If the user provides a repo, re-run detect with that repo to fetch its machines and devcontainers.
 - **branch**: Use `detected.branch`. If null, default to `main`.
-- **machine**: If `detected.frequentMachine` exists and is in `availableMachines`, use it. If `availableMachines` has exactly 1 entry, use it silently. If multiple entries, present them to the user (show displayName + prebuild status) and let them pick. Prefer prebuilt machines by listing them first. If `availableMachines` is empty, default to `basicLinux32gb`.
+- **machine**: MUST come from the `availableMachines` list returned by `detect`. Never guess or hardcode machine names — they vary per repo. If `detected.frequentMachine` exists and is in `availableMachines`, use it. If `availableMachines` has exactly 1 entry, use it silently. If multiple entries, present them to the user (show displayName + prebuild status) and let them pick. Prefer prebuilt machines by listing them first. If `availableMachines` is empty (API error), ask the user to provide the exact machine name.
 - **devcontainerPath**: If `detected.devcontainers` has exactly 1 entry, use it silently. If multiple entries, ask the user to pick (show the name for each). If empty, omit.
 - **location**: Don't ask. Omit and let GitHub pick the closest region.
 - **displayNamePrefix**: Use `detected.suggestedDisplayPrefix`. Don't ask.

@@ -212,6 +212,32 @@ function createCodespace(profileOrJson: string): void {
     process.exit(1);
   }
 
+  // Validate machine and devcontainer against GitHub API
+  const { machines: availableMachines, devcontainers } = queryRepo(profile.repo);
+  if (availableMachines.length > 0) {
+    const validNames = availableMachines.map(m => m.name);
+    if (!validNames.includes(profile.machine)) {
+      console.error(`Error: machine "${profile.machine}" is not available for ${profile.repo}`);
+      console.error(`Available machines:`);
+      for (const m of availableMachines) {
+        console.error(`  - ${m.name} (${m.displayName}${m.prebuildAvailable ? ", prebuild ready" : ""})`);
+      }
+      process.exit(1);
+    }
+  }
+
+  if (profile.devcontainerPath && devcontainers.length > 0) {
+    const validPaths = devcontainers.map(d => d.path);
+    if (!validPaths.includes(profile.devcontainerPath)) {
+      console.error(`Error: devcontainer "${profile.devcontainerPath}" is not available for ${profile.repo}`);
+      console.error(`Available devcontainers:`);
+      for (const d of devcontainers) {
+        console.error(`  - ${d.path} (${d.name})`);
+      }
+      process.exit(1);
+    }
+  }
+
   // Build gh codespace create command
   const args = [
     "gh", "codespace", "create",
