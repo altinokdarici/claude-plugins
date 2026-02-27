@@ -21,7 +21,7 @@ Only `--repo` is required (unless `--profile` provides it). Everything else has 
 |---|---|---|
 | `--repo` | (required) | GitHub repo in `owner/repo` format |
 | `--branch` | `main` | Branch to create from |
-| `--machine` | auto-picked | Prefers prebuild-ready, then smallest. Validated against the repo's available machines. |
+| `--machine` | auto-picked | Prefers prebuild-ready, then largest. Validated against the repo's available machines. |
 | `--devcontainer-path` | auto-detected | Used if the repo has exactly one devcontainer config |
 | `--location` | GitHub default | `EastUs`, `WestUs2`, `WestEurope`, `SouthEastAsia` |
 | `--display-name` | none | Display name for the codespace |

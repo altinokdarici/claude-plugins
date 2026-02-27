@@ -136,12 +136,12 @@ function main() {
     }
     machine = found;
   } else {
-    // Auto-pick: prefer prebuild-ready, then smallest CPU count
+    // Auto-pick: prefer prebuild-ready, then largest CPU count
     const sorted = [...machines].sort((a, b) => {
       const aPre = a.prebuild_availability === "ready" ? 0 : 1;
       const bPre = b.prebuild_availability === "ready" ? 0 : 1;
       if (aPre !== bPre) return aPre - bPre;
-      return a.cpus - b.cpus;
+      return b.cpus - a.cpus;
     });
     machine = sorted[0];
   }
