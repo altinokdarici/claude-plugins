@@ -5,12 +5,14 @@
  * Usage: npx tsx create-codespace.ts --repo <owner/repo> [options]
  *
  * Options:
- *   --repo <owner/repo>          Required. GitHub repository.
- *   --branch <branch>            Branch name (default: auto-detect or "main").
+ *   --repo <owner/repo>          Required (unless --profile provides it).
+ *   --branch <branch>            Branch name (default: "main").
  *   --machine <machine-name>     Machine type (default: auto-pick prebuild-ready + smallest).
  *   --devcontainer-path <path>   Devcontainer config path (default: auto-detect if only one).
  *   --location <location>        Region: EastUs, WestUs2, WestEurope, SouthEastAsia.
  *   --display-name <name>        Display name for the codespace.
+ *   --profile <name>             Load saved profile as defaults. Explicit flags override profile values.
+ *   --save-as <name>             Save the resolved config as a profile for next time.
  *
  * Automatically:
  *  - Queries available machines and picks the best one if not specified
@@ -21,6 +23,33 @@
  * Always outputs JSON to stdout, always exits 0.
  */
 import { execSync } from "child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { dirname, join } from "path";
+import { homedir } from "os";
+
+const PROFILES_PATH = join(homedir(), ".claude", "memory", "codespace-profiles.json");
+
+interface Profile {
+  repo: string;
+  branch?: string;
+  machine?: string;
+  "devcontainer-path"?: string;
+  location?: string;
+  "display-name"?: string;
+}
+
+function loadProfiles(): Record<string, Profile> {
+  if (!existsSync(PROFILES_PATH)) return {};
+  try { return JSON.parse(readFileSync(PROFILES_PATH, "utf-8")); } catch { return {}; }
+}
+
+function saveProfile(name: string, profile: Profile): void {
+  const dir = dirname(PROFILES_PATH);
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  const profiles = loadProfiles();
+  profiles[name] = profile;
+  writeFileSync(PROFILES_PATH, JSON.stringify(profiles, null, 2) + "\n");
+}
 
 function exec(cmd: string): string | null {
   try {
@@ -46,11 +75,30 @@ function parseArgs(argv: string[]): Record<string, string> {
 }
 
 function main() {
-  const args = parseArgs(process.argv.slice(2));
-  const repo = args["repo"];
+  const explicit = parseArgs(process.argv.slice(2));
 
+  // Load profile as base, then override with explicit flags
+  let args: Record<string, string> = {};
+  if (explicit["profile"]) {
+    const profiles = loadProfiles();
+    const profile = profiles[explicit["profile"]];
+    if (!profile) {
+      output({ ok: false, error: `Profile "${explicit["profile"]}" not found`, availableProfiles: Object.keys(profiles) });
+      return;
+    }
+    // Spread profile values as defaults
+    for (const [k, v] of Object.entries(profile)) {
+      if (v) args[k] = v;
+    }
+  }
+  // Explicit flags override profile values
+  for (const [k, v] of Object.entries(explicit)) {
+    if (k !== "profile" && k !== "save-as") args[k] = v;
+  }
+
+  const repo = args["repo"];
   if (!repo) {
-    output({ ok: false, error: "Usage: create-codespace --repo <owner/repo> [--branch <branch>] [--machine <name>] [--devcontainer-path <path>] [--location <loc>] [--display-name <name>]" });
+    output({ ok: false, error: "Usage: create-codespace --repo <owner/repo> [--profile <name>] [--save-as <name>] [--branch <branch>] [--machine <name>] [--devcontainer-path <path>] [--location <loc>] [--display-name <name>]" });
     return;
   }
 
@@ -115,6 +163,15 @@ function main() {
     }
   }
 
+  // Save profile if requested
+  if (explicit["save-as"]) {
+    const profileToSave: Profile = { repo, branch, machine: machine.name };
+    if (devcontainerPath) profileToSave["devcontainer-path"] = devcontainerPath;
+    if (args["location"]) profileToSave.location = args["location"];
+    if (args["display-name"]) profileToSave["display-name"] = args["display-name"];
+    saveProfile(explicit["save-as"], profileToSave);
+  }
+
   // Build command
   const ghArgs = ["gh", "codespace", "create", "--repo", repo, "--branch", branch, "--machine", machine.name];
   if (devcontainerPath) {
@@ -162,6 +219,7 @@ function main() {
     machineDisplay: machine.display_name,
     devcontainerPath: devcontainerPath || null,
     timedOut: state !== "Available",
+    ...(explicit["save-as"] ? { savedAs: explicit["save-as"] } : {}),
   });
 }
 
