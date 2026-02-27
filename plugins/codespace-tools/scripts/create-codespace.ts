@@ -2,10 +2,18 @@
 /**
  * Creates a GitHub Codespace for a given repo.
  *
- * Usage: npx tsx create-codespace.ts <owner/repo> [branch]
+ * Usage: npx tsx create-codespace.ts --repo <owner/repo> [options]
+ *
+ * Options:
+ *   --repo <owner/repo>          Required. GitHub repository.
+ *   --branch <branch>            Branch name (default: auto-detect or "main").
+ *   --machine <machine-name>     Machine type (default: auto-pick prebuild-ready + smallest).
+ *   --devcontainer-path <path>   Devcontainer config path (default: auto-detect if only one).
+ *   --location <location>        Region: EastUs, WestUs2, WestEurope, SouthEastAsia.
+ *   --display-name <name>        Display name for the codespace.
  *
  * Automatically:
- *  - Queries available machines and picks the best one (prebuild > smallest)
+ *  - Queries available machines and picks the best one if not specified
  *  - Queries devcontainers and uses it if there's exactly one
  *  - Creates the codespace with all required flags
  *  - Polls until Available (5 min timeout)
@@ -26,12 +34,23 @@ function output(data: Record<string, unknown>): void {
   console.log(JSON.stringify(data, null, 2));
 }
 
+function parseArgs(argv: string[]): Record<string, string> {
+  const args: Record<string, string> = {};
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i].startsWith("--") && i + 1 < argv.length) {
+      args[argv[i].slice(2)] = argv[i + 1];
+      i++;
+    }
+  }
+  return args;
+}
+
 function main() {
-  const repo = process.argv[2];
-  const branch = process.argv[3] || "main";
+  const args = parseArgs(process.argv.slice(2));
+  const repo = args["repo"];
 
   if (!repo) {
-    output({ ok: false, error: "Usage: create-codespace <owner/repo> [branch]" });
+    output({ ok: false, error: "Usage: create-codespace --repo <owner/repo> [--branch <branch>] [--machine <name>] [--devcontainer-path <path>] [--location <loc>] [--display-name <name>]" });
     return;
   }
 
@@ -55,43 +74,69 @@ function main() {
     return;
   }
 
-  // Pick best machine: prefer prebuild-ready, then smallest CPU count
-  const sorted = [...machines].sort((a, b) => {
-    const aPre = a.prebuild_availability === "ready" ? 0 : 1;
-    const bPre = b.prebuild_availability === "ready" ? 0 : 1;
-    if (aPre !== bPre) return aPre - bPre;
-    return a.cpus - b.cpus;
-  });
-  const machine = sorted[0];
+  // Resolve machine
+  let machine: typeof machines[0];
+  if (args["machine"]) {
+    const found = machines.find(m => m.name === args["machine"]);
+    if (!found) {
+      output({
+        ok: false,
+        error: `Machine "${args["machine"]}" is not available for ${repo}`,
+        availableMachines: machines.map(m => ({ name: m.name, displayName: m.display_name, prebuild: m.prebuild_availability === "ready" })),
+      });
+      return;
+    }
+    machine = found;
+  } else {
+    // Auto-pick: prefer prebuild-ready, then smallest CPU count
+    const sorted = [...machines].sort((a, b) => {
+      const aPre = a.prebuild_availability === "ready" ? 0 : 1;
+      const bPre = b.prebuild_availability === "ready" ? 0 : 1;
+      if (aPre !== bPre) return aPre - bPre;
+      return a.cpus - b.cpus;
+    });
+    machine = sorted[0];
+  }
 
-  // Query devcontainers
-  let devcontainerPath: string | undefined;
-  const devcontainersJson = exec(`gh api repos/${repo}/codespaces/devcontainers`);
-  if (devcontainersJson) {
-    try {
-      const devcontainers = JSON.parse(devcontainersJson).devcontainers || [];
-      if (devcontainers.length === 1) {
-        devcontainerPath = devcontainers[0].path;
-      }
-    } catch { /* ignore */ }
+  // Resolve branch
+  const branch = args["branch"] || "main";
+
+  // Resolve devcontainer
+  let devcontainerPath = args["devcontainer-path"];
+  if (!devcontainerPath) {
+    const devcontainersJson = exec(`gh api repos/${repo}/codespaces/devcontainers`);
+    if (devcontainersJson) {
+      try {
+        const devcontainers = JSON.parse(devcontainersJson).devcontainers || [];
+        if (devcontainers.length === 1) {
+          devcontainerPath = devcontainers[0].path;
+        }
+      } catch { /* ignore */ }
+    }
   }
 
   // Build command
-  const args = ["gh", "codespace", "create", "--repo", repo, "--branch", branch, "--machine", machine.name];
+  const ghArgs = ["gh", "codespace", "create", "--repo", repo, "--branch", branch, "--machine", machine.name];
   if (devcontainerPath) {
-    args.push("--devcontainer-path", devcontainerPath);
+    ghArgs.push("--devcontainer-path", devcontainerPath);
+  }
+  if (args["location"]) {
+    ghArgs.push("--location", args["location"]);
+  }
+  if (args["display-name"]) {
+    ghArgs.push("--display-name", args["display-name"]);
   }
 
   // Create
   let codespaceName: string;
   try {
-    codespaceName = execSync(args.join(" "), { encoding: "utf-8" }).trim();
+    codespaceName = execSync(ghArgs.join(" "), { encoding: "utf-8" }).trim();
   } catch (err: any) {
     output({
       ok: false,
       error: "gh codespace create failed",
       details: err.stderr?.trim() || err.message,
-      command: args.join(" "),
+      command: ghArgs.join(" "),
     });
     return;
   }

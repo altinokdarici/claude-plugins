@@ -5,14 +5,35 @@ description: Create a GitHub Codespace for a repo
 
 # Create Codespace
 
-Run the script to create a codespace. **Do not run `gh codespace create` directly** — it fails without `--machine`.
+**Do not run `gh codespace create` directly** — it fails without `--machine` in non-interactive terminals.
+
+Use the script at `scripts/create-codespace.ts` relative to this skill's plugin directory:
 
 ```bash
-npx tsx ~/Repo/altinok/claude-plugins/plugins/codespace-tools/scripts/create-codespace.ts <owner/repo> [branch]
+npx tsx "$(dirname "$(dirname "$(cd "$(dirname "$0")" && pwd)")")/scripts/create-codespace.ts" --repo <owner/repo> [options]
 ```
 
-The script handles everything: queries available machines, picks the best one (prebuilt, smallest), finds the devcontainer config, creates the codespace, and polls until it's ready.
+## Options
 
-It outputs JSON with `ok: true/false`. On success, report the `codespaceName`, `machineDisplay`, and `state` to the user.
+Only `--repo` is required. Everything else has smart defaults:
 
-If the user doesn't specify a repo, ask them for one in `owner/repo` format.
+| Flag | Default | Description |
+|---|---|---|
+| `--repo` | (required) | GitHub repo in `owner/repo` format |
+| `--branch` | `main` | Branch to create from |
+| `--machine` | auto-picked | Prefers prebuild-ready, then smallest. Validated against the repo's available machines. |
+| `--devcontainer-path` | auto-detected | Used if the repo has exactly one devcontainer config |
+| `--location` | GitHub default | `EastUs`, `WestUs2`, `WestEurope`, `SouthEastAsia` |
+| `--display-name` | none | Display name for the codespace |
+
+## Output
+
+JSON with `ok: true/false`. On success: `codespaceName`, `state`, `machine`, `machineDisplay`, `branch`, `devcontainerPath`, `timedOut`.
+
+On error: `error` message plus context (e.g. `availableMachines` if machine name was invalid).
+
+## Instructions
+
+1. If the user doesn't specify a repo, ask them for one.
+2. Run the script. Pass any overrides the user mentioned.
+3. Report the result: codespace name, machine, state.
