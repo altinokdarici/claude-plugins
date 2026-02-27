@@ -7,13 +7,8 @@ description: Create a GitHub Codespace using saved configuration profiles
 
 Create a GitHub Codespace using saved configuration profiles. Profiles are remembered across sessions so you can quickly spin up codespaces for repos you use frequently.
 
-The helper script is at: `$PLUGIN_DIR/scripts/create-codespace.ts`
-Run it with: `npx tsx "$PLUGIN_DIR/scripts/create-codespace.ts" <command> [args]`
-
-Where `$PLUGIN_DIR` is the directory containing this plugin's `.claude-plugin/plugin.json`. Resolve it relative to this skill file — it is two directories up from this SKILL.md:
-`$(dirname "$(dirname "$(dirname "$0")")")/scripts/create-codespace.ts`
-
-In practice, use the absolute path: `~/Repo/altinok/claude-plugins/plugins/codespace-tools/scripts/create-codespace.ts`
+The helper script is at: `~/Repo/altinok/claude-plugins/plugins/codespace-tools/scripts/create-codespace.ts`
+Run it with: `npx tsx <script> <command> [args]`
 
 ## Script commands
 
@@ -21,6 +16,7 @@ In practice, use the absolute path: `~/Repo/altinok/claude-plugins/plugins/codes
 npx tsx <script> list                       # List all saved profiles (JSON)
 npx tsx <script> get <name>                 # Get a specific profile (JSON with found: true/false)
 npx tsx <script> save <name> '<json>'       # Save a profile
+npx tsx <script> detect                     # Auto-detect settings from current git repo + environment
 npx tsx <script> create <name>              # Create codespace from saved profile + poll until Available
 npx tsx <script> create '<json>'            # Create codespace from inline JSON + poll until Available
 ```
@@ -29,45 +25,53 @@ npx tsx <script> create '<json>'            # Create codespace from inline JSON 
 
 ### Step 1: Check for existing profiles
 
-Run: `npx tsx <script> get <profile-name>` if the user provided a profile name argument, otherwise run `npx tsx <script> list`.
+Run `npx tsx <script> get <profile-name>` if the user provided a profile name argument, otherwise run `npx tsx <script> list`.
 
-### Step 2: Profile resolution
+**If a saved profile was found** (`found: true`):
+- Show the user the saved config in a compact summary
+- Ask the user to confirm, then skip to Step 4
 
-**If a profile name was provided AND the script returned `found: true`:**
-- Display the saved configuration to the user
-- Ask the user to confirm they want to create a codespace with these settings
-- If confirmed, proceed to Step 4
+**If a profile name was given but not found** (`found: false`):
+- Tell the user briefly, then continue to Step 2 (the name will be used when saving)
 
-**If a profile name was provided BUT the script returned `found: false`:**
-- Tell the user no profile named "{name}" was found
-- Proceed to Step 3 to collect configuration, using the provided name as the profile name to save
+**If no profile name was given and profiles exist:**
+- Show available profiles and ask which one to use, or if they want a new one
+- If they pick an existing one, skip to Step 4
 
-**If no profile name was provided:**
-- Show available profiles from the `list` output and ask the user which one to use, or if they want to create a new profile
-- If they pick an existing profile, proceed to Step 4
-- If they want a new profile, ask for a profile name and proceed to Step 3
+### Step 2: Auto-detect settings
 
-### Step 3: Collect and save a new profile
+Run `npx tsx <script> detect` to auto-detect from the current environment. The script returns JSON with:
+- `repo` — from git remote origin (owner/repo)
+- `branch` — current git branch
+- `devcontainerPaths` — discovered devcontainer.json files (array or null)
+- `frequentMachine` — most-used machine type for this repo from existing codespaces
+- `suggestedDisplayPrefix` — repo name as a display name prefix suggestion
 
-Ask the user for the following settings using the AskUserQuestion tool. Ask all questions at once:
+### Step 3: Collect missing settings — ask only what's needed
 
-1. **GitHub repo** (required) — in `owner/repo` format
-2. **Branch** — default: `main`
-3. **Machine type** — default: `basicLinux32gb`. Common options:
-   - `basicLinux32gb` (2-core, 32GB storage)
-   - `standardLinux32gb` (4-core, 32GB storage)
-   - `premiumLinux` (8-core, 64GB storage)
-   - `largePremiumLinux` (16-core, 128GB storage)
-4. **Devcontainer path** (optional) — path to a devcontainer.json if the repo has multiple
-5. **Location** (optional) — one of: `EastUs`, `WestUs2`, `WestEurope`, `SouthEastAsia`
-6. **Display name prefix** (optional) — prefix for the codespace display name
+Build the profile from detected values + user input. The goal is to **minimize questions**.
 
-After collecting, save the profile by running:
+**For each field, use this priority:**
+1. Use the detected value if available
+2. Use a sensible default if no detection was possible
+3. Only ask the user if there's no detected value AND no obvious default
+
+**Specifically:**
+- **repo**: Use `detected.repo`. If null (not in a git repo), ask the user.
+- **branch**: Use `detected.branch`. If null, default to `main`.
+- **machine**: Use `detected.frequentMachine` if available. Otherwise default to `basicLinux32gb`.
+- **devcontainerPath**: If `detected.devcontainerPaths` has exactly 1 entry, use it silently. If multiple entries, ask the user to pick one. If null, omit (no need to ask).
+- **location**: Don't ask. Omit and let GitHub pick the closest region.
+- **displayNamePrefix**: Use `detected.suggestedDisplayPrefix`. Don't ask.
+
+**Present the assembled profile to the user for confirmation.** Show which values were auto-detected vs defaulted. Use a single confirmation question — the user can say yes or ask to change specific values.
+
+If a profile name was provided (or collected), save it:
 ```bash
-npx tsx <script> save "<profile-name>" '{"repo":"owner/repo","branch":"main","machine":"basicLinux32gb","devcontainerPath":"","location":"","displayNamePrefix":""}'
+npx tsx <script> save "<profile-name>" '<assembled-profile-json>'
 ```
 
-Fill in the actual values the user provided. Omit empty optional fields or set them to empty strings.
+If no profile name was provided yet, suggest one based on the repo name and ask the user to confirm or rename.
 
 ### Step 4: Create the codespace
 
@@ -77,16 +81,15 @@ npx tsx <script> create "<profile-name>"
 ```
 
 This will:
-1. Look up the profile settings
+1. Look up the profile
 2. Run `gh codespace create` with the correct flags
-3. Poll `gh codespace view` every 5 seconds until state is `Available` (5 min timeout)
-4. Output a JSON result with `codespaceName`, `state`, `repo`, `branch`, and `timedOut`
+3. Poll until state is `Available` (5 min timeout)
+4. Output JSON result with `codespaceName`, `state`, `repo`, `branch`, `timedOut`
 
 ### Step 5: Report results
 
-Based on the script output, tell the user:
-- The codespace name
-- The current state (should be "Available")
-- The repo and branch it was created from
-- Whether it timed out waiting for availability
-- Remind them they can use `/codespace-tools:create-codespace <profile-name>` next time for quick creation
+Tell the user:
+- The codespace name and state
+- The repo and branch
+- If it timed out
+- Remind them they can reuse this profile: `/codespace-tools:create-codespace <name>`

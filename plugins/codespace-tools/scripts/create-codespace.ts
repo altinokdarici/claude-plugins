@@ -19,7 +19,11 @@ type Profiles = Record<string, Profile>;
 
 function loadProfiles(): Profiles {
   if (!existsSync(PROFILES_PATH)) return {};
-  return JSON.parse(readFileSync(PROFILES_PATH, "utf-8"));
+  try {
+    return JSON.parse(readFileSync(PROFILES_PATH, "utf-8"));
+  } catch {
+    return {};
+  }
 }
 
 function saveProfiles(profiles: Profiles): void {
@@ -28,13 +32,18 @@ function saveProfiles(profiles: Profiles): void {
   writeFileSync(PROFILES_PATH, JSON.stringify(profiles, null, 2) + "\n");
 }
 
+function exec(cmd: string): string | null {
+  try {
+    return execSync(cmd, { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] }).trim();
+  } catch {
+    return null;
+  }
+}
+
+// --- Commands ---
+
 function listProfiles(): void {
   const profiles = loadProfiles();
-  const names = Object.keys(profiles);
-  if (names.length === 0) {
-    console.log(JSON.stringify({ profiles: {} }));
-    return;
-  }
   console.log(JSON.stringify({ profiles }, null, 2));
 }
 
@@ -53,6 +62,76 @@ function saveProfile(name: string, profile: Profile): void {
   profiles[name] = profile;
   saveProfiles(profiles);
   console.log(JSON.stringify({ saved: true, name, profile }, null, 2));
+}
+
+function detect(): void {
+  const detected: Record<string, string | string[] | null> = {};
+
+  // Detect repo from git remote
+  const remoteUrl = exec("git remote get-url origin");
+  if (remoteUrl) {
+    // Handle SSH: git@github.com:owner/repo.git
+    // Handle HTTPS: https://github.com/owner/repo.git
+    const sshMatch = remoteUrl.match(/github\.com[:/](.+?\/.+?)(?:\.git)?$/);
+    if (sshMatch) {
+      detected.repo = sshMatch[1];
+    }
+  }
+
+  // Detect current branch
+  const branch = exec("git rev-parse --abbrev-ref HEAD");
+  if (branch && branch !== "HEAD") {
+    detected.branch = branch;
+  }
+
+  // Detect devcontainer files
+  const devcontainerPaths: string[] = [];
+  const defaultDevcontainer = ".devcontainer/devcontainer.json";
+  if (existsSync(defaultDevcontainer)) {
+    devcontainerPaths.push(defaultDevcontainer);
+  }
+  // Check for multiple devcontainer configs
+  const devcontainerDir = ".devcontainer";
+  if (existsSync(devcontainerDir)) {
+    try {
+      const entries = execSync(`find .devcontainer -name "devcontainer.json" -maxdepth 3`, {
+        encoding: "utf-8",
+        stdio: ["pipe", "pipe", "pipe"],
+      }).trim().split("\n").filter(Boolean);
+      if (entries.length > 0) {
+        devcontainerPaths.length = 0;
+        devcontainerPaths.push(...entries);
+      }
+    } catch { /* ignore */ }
+  }
+  detected.devcontainerPaths = devcontainerPaths.length > 0 ? devcontainerPaths : null;
+
+  // Detect most-used machine type from existing codespaces for this repo
+  if (detected.repo) {
+    const machines = exec(
+      `gh codespace list --repo ${detected.repo} --json machineName --jq '.[].machineName'`
+    );
+    if (machines) {
+      const counts: Record<string, number> = {};
+      for (const m of machines.split("\n").filter(Boolean)) {
+        counts[m] = (counts[m] || 0) + 1;
+      }
+      const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+      if (sorted.length > 0) {
+        detected.frequentMachine = sorted[0][0];
+      }
+    }
+  }
+
+  // Suggest display name prefix from repo name
+  if (detected.repo) {
+    const repoName = (detected.repo as string).split("/").pop();
+    if (repoName) {
+      detected.suggestedDisplayPrefix = repoName;
+    }
+  }
+
+  console.log(JSON.stringify(detected, null, 2));
 }
 
 function createCodespace(profileOrJson: string): void {
@@ -105,7 +184,6 @@ function createCodespace(profileOrJson: string): void {
 
   // Poll for availability
   const timeout = 5 * 60 * 1000; // 5 minutes
-  const interval = 5000; // 5 seconds
   const start = Date.now();
   let state = "Unknown";
 
@@ -158,12 +236,16 @@ switch (command) {
     break;
   }
 
+  case "detect":
+    detect();
+    break;
+
   case "create":
     if (!rest[0]) { console.error("Usage: create <profile-name|json>"); process.exit(1); }
     createCodespace(rest[0]);
     break;
 
   default:
-    console.error("Commands: list, get <name>, save <name> '<json>', create <name|json>");
+    console.error("Commands: list, get <name>, save <name> '<json>', detect, create <name|json>");
     process.exit(1);
 }
