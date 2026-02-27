@@ -1,13 +1,13 @@
-#!/usr/bin/env npx tsx
+#!/usr/bin/env node
 /**
  * Creates a GitHub Codespace for a given repo.
  *
- * Usage: npx tsx create-codespace.ts --repo <owner/repo> [options]
+ * Usage: node create-codespace.mjs --repo <owner/repo> [options]
  *
  * Options:
  *   --repo <owner/repo>          Required (unless --profile provides it).
  *   --branch <branch>            Branch name (default: "main").
- *   --machine <machine-name>     Machine type (default: auto-pick prebuild-ready + smallest).
+ *   --machine <machine-name>     Machine type (default: auto-pick prebuild-ready + largest).
  *   --devcontainer-path <path>   Devcontainer config path (default: auto-detect if only one).
  *   --location <location>        Region: EastUs, WestUs2, WestEurope, SouthEastAsia.
  *   --display-name <name>        Display name for the codespace.
@@ -29,21 +29,12 @@ import { homedir } from "os";
 
 const PROFILES_PATH = join(homedir(), ".claude", "memory", "codespace-profiles.json");
 
-interface Profile {
-  repo: string;
-  branch?: string;
-  machine?: string;
-  "devcontainer-path"?: string;
-  location?: string;
-  "display-name"?: string;
-}
-
-function loadProfiles(): Record<string, Profile> {
+function loadProfiles() {
   if (!existsSync(PROFILES_PATH)) return {};
   try { return JSON.parse(readFileSync(PROFILES_PATH, "utf-8")); } catch { return {}; }
 }
 
-function saveProfile(name: string, profile: Profile): void {
+function saveProfile(name, profile) {
   const dir = dirname(PROFILES_PATH);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   const profiles = loadProfiles();
@@ -51,7 +42,7 @@ function saveProfile(name: string, profile: Profile): void {
   writeFileSync(PROFILES_PATH, JSON.stringify(profiles, null, 2) + "\n");
 }
 
-function exec(cmd: string): string | null {
+function exec(cmd) {
   try {
     return execSync(cmd, { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] }).trim();
   } catch {
@@ -59,12 +50,12 @@ function exec(cmd: string): string | null {
   }
 }
 
-function output(data: Record<string, unknown>): void {
+function output(data) {
   console.log(JSON.stringify(data, null, 2));
 }
 
-function parseArgs(argv: string[]): Record<string, string> {
-  const args: Record<string, string> = {};
+function parseArgs(argv) {
+  const args = {};
   for (let i = 0; i < argv.length; i++) {
     if (argv[i].startsWith("--") && i + 1 < argv.length) {
       args[argv[i].slice(2)] = argv[i + 1];
@@ -78,7 +69,7 @@ function main() {
   const explicit = parseArgs(process.argv.slice(2));
 
   // Load profile as base, then override with explicit flags
-  let args: Record<string, string> = {};
+  let args = {};
   if (explicit["profile"]) {
     const profiles = loadProfiles();
     const profile = profiles[explicit["profile"]];
@@ -86,7 +77,6 @@ function main() {
       output({ ok: false, error: `Profile "${explicit["profile"]}" not found`, availableProfiles: Object.keys(profiles) });
       return;
     }
-    // Spread profile values as defaults
     for (const [k, v] of Object.entries(profile)) {
       if (v) args[k] = v;
     }
@@ -98,7 +88,7 @@ function main() {
 
   const repo = args["repo"];
   if (!repo) {
-    output({ ok: false, error: "Usage: create-codespace --repo <owner/repo> [--profile <name>] [--save-as <name>] [--branch <branch>] [--machine <name>] [--devcontainer-path <path>] [--location <loc>] [--display-name <name>]" });
+    output({ ok: false, error: "Usage: node create-codespace.mjs --repo <owner/repo> [--profile <name>] [--save-as <name>] [--branch <branch>] [--machine <name>] [--devcontainer-path <path>] [--location <loc>] [--display-name <name>]" });
     return;
   }
 
@@ -109,7 +99,7 @@ function main() {
     return;
   }
 
-  let machines: { name: string; display_name: string; cpus: number; prebuild_availability: string }[];
+  let machines;
   try {
     machines = JSON.parse(machinesJson).machines || [];
   } catch {
@@ -123,7 +113,7 @@ function main() {
   }
 
   // Resolve machine
-  let machine: typeof machines[0];
+  let machine;
   if (args["machine"]) {
     const found = machines.find(m => m.name === args["machine"]);
     if (!found) {
@@ -165,7 +155,7 @@ function main() {
 
   // Save profile if requested
   if (explicit["save-as"]) {
-    const profileToSave: Profile = { repo, branch, machine: machine.name };
+    const profileToSave = { repo, branch, machine: machine.name };
     if (devcontainerPath) profileToSave["devcontainer-path"] = devcontainerPath;
     if (args["location"]) profileToSave.location = args["location"];
     if (args["display-name"]) profileToSave["display-name"] = args["display-name"];
@@ -185,10 +175,10 @@ function main() {
   }
 
   // Create
-  let codespaceName: string;
+  let codespaceName;
   try {
     codespaceName = execSync(ghArgs.join(" "), { encoding: "utf-8" }).trim();
-  } catch (err: any) {
+  } catch (err) {
     output({
       ok: false,
       error: "gh codespace create failed",

@@ -7,10 +7,10 @@ description: Create a GitHub Codespace for a repo
 
 **Do not run `gh codespace create` directly** — it fails without `--machine` in non-interactive terminals.
 
-Use the script at `scripts/create-codespace.ts` relative to this skill's plugin directory:
+Use the script at `scripts/create-codespace.mjs` relative to this skill's plugin directory:
 
 ```bash
-npx tsx "$(dirname "$(dirname "$(cd "$(dirname "$0")" && pwd)")")/scripts/create-codespace.ts" --repo <owner/repo> [options]
+node "$(dirname "$(dirname "$(cd "$(dirname "$0")" && pwd)")")/scripts/create-codespace.mjs" --repo <owner/repo> [options]
 ```
 
 ## Options
