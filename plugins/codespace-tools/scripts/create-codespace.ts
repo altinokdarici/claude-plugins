@@ -17,6 +17,25 @@ interface Profile {
 
 type Profiles = Record<string, Profile>;
 
+interface Machine {
+  name: string;
+  displayName: string;
+  cpus: number;
+  memoryGb: number;
+  storageGb: number;
+  prebuildAvailable: boolean;
+}
+
+interface DevContainer {
+  path: string;
+  name: string;
+}
+
+// All output goes through this — always valid JSON, always exit 0
+function output(data: Record<string, unknown>): void {
+  console.log(JSON.stringify(data, null, 2));
+}
+
 function loadProfiles(): Profiles {
   if (!existsSync(PROFILES_PATH)) return {};
   try {
@@ -40,58 +59,10 @@ function exec(cmd: string): string | null {
   }
 }
 
-// --- Commands ---
-
-function listProfiles(): void {
-  const profiles = loadProfiles();
-  console.log(JSON.stringify({ profiles }, null, 2));
-}
-
-function getProfile(name: string): void {
-  const profiles = loadProfiles();
-  const profile = profiles[name];
-  if (!profile) {
-    console.log(JSON.stringify({ found: false, name }));
-  } else {
-    console.log(JSON.stringify({ found: true, name, profile }, null, 2));
-  }
-}
-
-function saveProfile(name: string, profile: Profile): void {
-  const profiles = loadProfiles();
-  profiles[name] = profile;
-  saveProfiles(profiles);
-  console.log(JSON.stringify({ saved: true, name, profile }, null, 2));
-}
-
-interface Machine {
-  name: string;
-  displayName: string;
-  cpus: number;
-  memoryGb: number;
-  storageGb: number;
-  prebuildAvailable: boolean;
-}
-
-interface DevContainer {
-  path: string;
-  name: string;
-}
-
-interface DetectResult {
-  repo: string | null;
-  branch: string | null;
-  availableMachines: Machine[];
-  devcontainers: DevContainer[];
-  frequentMachine: string | null;
-  suggestedDisplayPrefix: string | null;
-}
-
 function queryRepo(repo: string): { machines: Machine[]; devcontainers: DevContainer[] } {
   const machines: Machine[] = [];
   const devcontainers: DevContainer[] = [];
 
-  // Query available machine types from GitHub API
   const machinesJson = exec(`gh api repos/${repo}/codespaces/machines`);
   if (machinesJson) {
     try {
@@ -106,10 +77,9 @@ function queryRepo(repo: string): { machines: Machine[]; devcontainers: DevConta
           prebuildAvailable: m.prebuild_availability === "ready",
         });
       }
-    } catch { /* ignore parse errors */ }
+    } catch { /* ignore */ }
   }
 
-  // Query devcontainer configurations from GitHub API
   const devcontainersJson = exec(`gh api repos/${repo}/codespaces/devcontainers`);
   if (devcontainersJson) {
     try {
@@ -120,14 +90,45 @@ function queryRepo(repo: string): { machines: Machine[]; devcontainers: DevConta
           name: d.display_name || d.name || d.path,
         });
       }
-    } catch { /* ignore parse errors */ }
+    } catch { /* ignore */ }
   }
 
   return { machines, devcontainers };
 }
 
+// --- Commands ---
+
+function listProfiles(): void {
+  output({ ok: true, profiles: loadProfiles() });
+}
+
+function getProfile(name: string): void {
+  const profiles = loadProfiles();
+  const profile = profiles[name];
+  if (!profile) {
+    output({ ok: true, found: false, name });
+  } else {
+    output({ ok: true, found: true, name, profile });
+  }
+}
+
+function saveProfile(name: string, profileJson: string): void {
+  let profile: Profile;
+  try {
+    profile = JSON.parse(profileJson);
+  } catch (e: any) {
+    output({ ok: false, error: `Invalid JSON: ${e.message}` });
+    return;
+  }
+  const profiles = loadProfiles();
+  profiles[name] = profile;
+  saveProfiles(profiles);
+  output({ ok: true, saved: true, name, profile });
+}
+
 function detect(repoOverride?: string): void {
-  const result: DetectResult = {
+  const result: Record<string, unknown> = {
+    ok: true,
     repo: null,
     branch: null,
     availableMachines: [],
@@ -136,34 +137,29 @@ function detect(repoOverride?: string): void {
     suggestedDisplayPrefix: null,
   };
 
-  // Detect repo from git remote (or use override)
   if (repoOverride) {
     result.repo = repoOverride;
   } else {
     const remoteUrl = exec("git remote get-url origin");
     if (remoteUrl) {
       const match = remoteUrl.match(/github\.com[:/](.+?\/.+?)(?:\.git)?$/);
-      if (match) {
-        result.repo = match[1];
-      }
+      if (match) result.repo = match[1];
     }
   }
 
-  // Detect current branch
   const branch = exec("git rev-parse --abbrev-ref HEAD");
   if (branch && branch !== "HEAD") {
     result.branch = branch;
   }
 
   if (result.repo) {
-    // Query available machines and devcontainers from GitHub API
-    const { machines, devcontainers } = queryRepo(result.repo);
+    const repo = result.repo as string;
+    const { machines, devcontainers } = queryRepo(repo);
     result.availableMachines = machines;
     result.devcontainers = devcontainers;
 
-    // Detect most-used machine type from existing codespaces
     const machineList = exec(
-      `gh codespace list --repo ${result.repo} --json machineName --jq '.[].machineName'`
+      `gh codespace list --repo ${repo} --json machineName --jq '.[].machineName'`
     );
     if (machineList) {
       const counts: Record<string, number> = {};
@@ -176,40 +172,36 @@ function detect(repoOverride?: string): void {
       }
     }
 
-    // Suggest display name prefix from repo name
-    const repoName = result.repo.split("/").pop();
-    if (repoName) {
-      result.suggestedDisplayPrefix = repoName;
-    }
+    const repoName = repo.split("/").pop();
+    if (repoName) result.suggestedDisplayPrefix = repoName;
   }
 
-  console.log(JSON.stringify(result, null, 2));
+  output(result);
 }
 
 function createCodespace(profileOrJson: string): void {
+  // Resolve profile
   let profile: Profile;
-
-  // Try parsing as JSON first (inline profile), otherwise look up by name
   try {
     profile = JSON.parse(profileOrJson);
   } catch {
     const profiles = loadProfiles();
     const found = profiles[profileOrJson];
     if (!found) {
-      console.error(`Profile "${profileOrJson}" not found`);
-      process.exit(1);
+      output({ ok: false, error: `Profile "${profileOrJson}" not found`, availableProfiles: Object.keys(loadProfiles()) });
+      return;
     }
     profile = found;
   }
 
   // Validate required fields
   if (!profile.repo) {
-    console.error("Error: profile is missing 'repo' field");
-    process.exit(1);
+    output({ ok: false, error: "Profile is missing 'repo' field" });
+    return;
   }
   if (!profile.machine) {
-    console.error("Error: profile is missing 'machine' field. Run 'detect <repo>' to see available machines.");
-    process.exit(1);
+    output({ ok: false, error: "Profile is missing 'machine' field. Run 'detect <repo>' to see available machines." });
+    return;
   }
 
   // Validate machine and devcontainer against GitHub API
@@ -217,24 +209,24 @@ function createCodespace(profileOrJson: string): void {
   if (availableMachines.length > 0) {
     const validNames = availableMachines.map(m => m.name);
     if (!validNames.includes(profile.machine)) {
-      console.error(`Error: machine "${profile.machine}" is not available for ${profile.repo}`);
-      console.error(`Available machines:`);
-      for (const m of availableMachines) {
-        console.error(`  - ${m.name} (${m.displayName}${m.prebuildAvailable ? ", prebuild ready" : ""})`);
-      }
-      process.exit(1);
+      output({
+        ok: false,
+        error: `Machine "${profile.machine}" is not available for ${profile.repo}`,
+        availableMachines,
+      });
+      return;
     }
   }
 
   if (profile.devcontainerPath && devcontainers.length > 0) {
     const validPaths = devcontainers.map(d => d.path);
     if (!validPaths.includes(profile.devcontainerPath)) {
-      console.error(`Error: devcontainer "${profile.devcontainerPath}" is not available for ${profile.repo}`);
-      console.error(`Available devcontainers:`);
-      for (const d of devcontainers) {
-        console.error(`  - ${d.path} (${d.name})`);
-      }
-      process.exit(1);
+      output({
+        ok: false,
+        error: `Devcontainer "${profile.devcontainerPath}" is not available for ${profile.repo}`,
+        availableDevcontainers: devcontainers,
+      });
+      return;
     }
   }
 
@@ -257,21 +249,16 @@ function createCodespace(profileOrJson: string): void {
     args.push("--display-name", `${profile.displayNamePrefix}-${date}`);
   }
 
-  console.log(`Running: ${args.join(" ")}`);
-
   let codespaceName: string;
   try {
     codespaceName = execSync(args.join(" "), { encoding: "utf-8" }).trim();
   } catch (err: any) {
-    console.error(`Failed to create codespace: ${err.message}`);
-    process.exit(1);
+    output({ ok: false, error: `gh codespace create failed`, details: err.stderr?.trim() || err.message, command: args.join(" ") });
+    return;
   }
 
-  console.log(`Codespace created: ${codespaceName}`);
-  console.log("Waiting for codespace to become Available...");
-
   // Poll for availability
-  const timeout = 5 * 60 * 1000; // 5 minutes
+  const timeout = 5 * 60 * 1000;
   const start = Date.now();
   let state = "Unknown";
 
@@ -286,22 +273,21 @@ function createCodespace(profileOrJson: string): void {
     }
 
     if (state === "Available") break;
-    console.log(`  State: ${state} (${Math.round((Date.now() - start) / 1000)}s elapsed)`);
     execSync(`sleep 5`);
   }
 
-  const result = {
+  output({
+    ok: true,
     codespaceName,
     state,
     repo: profile.repo,
-    branch: profile.branch,
+    branch: profile.branch || "main",
     timedOut: state !== "Available",
-  };
-
-  console.log("\n" + JSON.stringify(result, null, 2));
+  });
 }
 
-// CLI dispatch
+// --- CLI dispatch ---
+
 const [command, ...rest] = process.argv.slice(2);
 
 switch (command) {
@@ -310,30 +296,25 @@ switch (command) {
     break;
 
   case "get":
-    if (!rest[0]) { console.error("Usage: get <profile-name>"); process.exit(1); }
+    if (!rest[0]) { output({ ok: false, error: "Usage: get <profile-name>" }); break; }
     getProfile(rest[0]);
     break;
 
-  case "save": {
-    if (!rest[0] || !rest[1]) {
-      console.error('Usage: save <profile-name> \'<json>\'');
-      process.exit(1);
-    }
-    const profile: Profile = JSON.parse(rest[1]);
-    saveProfile(rest[0], profile);
+  case "save":
+    if (!rest[0] || !rest[1]) { output({ ok: false, error: "Usage: save <profile-name> '<json>'" }); break; }
+    saveProfile(rest[0], rest[1]);
     break;
-  }
 
   case "detect":
-    detect(rest[0]); // optional repo override, e.g. "owner/repo"
+    detect(rest[0]);
     break;
 
   case "create":
-    if (!rest[0]) { console.error("Usage: create <profile-name|json>"); process.exit(1); }
+    if (!rest[0]) { output({ ok: false, error: "Usage: create <profile-name|json>" }); break; }
     createCodespace(rest[0]);
     break;
 
   default:
-    console.error("Commands: list, get <name>, save <name> '<json>', detect [repo], create <name|json>");
-    process.exit(1);
+    output({ ok: false, error: "Unknown command", usage: "list | get <name> | save <name> '<json>' | detect [repo] | create <name|json>" });
+    break;
 }
