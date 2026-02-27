@@ -24,10 +24,25 @@
  */
 import { execSync } from "child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
-import { dirname, join } from "path";
+import { basename, dirname, join } from "path";
+import { fileURLToPath } from "url";
 import { homedir } from "os";
 
-const PROFILES_PATH = join(homedir(), ".claude", "memory", "codespace-profiles.json");
+// Find the nearest .claude ancestor directory from the script's location.
+// This makes profile storage follow the install context:
+//   ~/.claude/plugins/codespace-tools/scripts/ → ~/.claude/memory/
+//   <repo>/.claude/plugins/codespace-tools/scripts/ → <repo>/.claude/memory/
+function findClaudeDir() {
+  let dir = dirname(fileURLToPath(import.meta.url));
+  while (dir !== dirname(dir)) {
+    if (basename(dir) === ".claude") return dir;
+    dir = dirname(dir);
+  }
+  // Fallback: personal .claude directory
+  return join(homedir(), ".claude");
+}
+
+const PROFILES_PATH = join(findClaudeDir(), "memory", "codespace-profiles.json");
 
 function loadProfiles() {
   if (!existsSync(PROFILES_PATH)) return {};
